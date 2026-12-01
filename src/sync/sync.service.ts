@@ -229,6 +229,9 @@ function humanizeError(e: unknown): string {
   const code = err.code ?? err.response?.status;
   if (code === 403) return 'Akses ditolak Google (403). Pastikan sheet sudah di-share ke email service account dan Sheets API aktif.';
   if (code === 404) return 'Spreadsheet tidak ditemukan (404). Periksa GOOGLE_SHEET_*_ID.';
+  if (/not supported for this document|must not be an Office file/i.test(err.message || '')) {
+    return 'ID menunjuk file Excel (.xlsx) di Google Drive, bukan Google Sheet. Buka file di Drive → File › Simpan sebagai Google Spreadsheet, lalu pakai ID file baru.';
+  }
   if (code === 400 && /Unable to parse range/i.test(err.message || '')) return `Nama tab tidak ditemukan: ${err.message}`;
   return err.message || String(e);
 }

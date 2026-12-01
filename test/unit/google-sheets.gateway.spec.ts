@@ -1,4 +1,24 @@
-import { a1Sheet, GoogleSheetsGateway } from '../../src/sheets/google-sheets.gateway';
+import * as fs from 'fs';
+import * as path from 'path';
+import { a1Sheet, GoogleSheetsGateway, isOfficeFileError } from '../../src/sheets/google-sheets.gateway';
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+/** Error persis seperti yang dikembalikan Google saat ID menunjuk file .xlsx di Drive. */
+function officeError() {
+  return Object.assign(
+    new Error('This operation is not supported for this document. The document must not be an Office file. Please use the Drive API to access this file.'),
+    { code: 400 },
+  );
+}
+function mockDrive(file: string, mimeType = XLSX_MIME) {
+  const buf = fs.readFileSync(path.join(__dirname, '..', 'fixtures', file));
+  const get = jest.fn().mockImplementation((params: any) =>
+    params.alt === 'media'
+      ? Promise.resolve({ data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) })
+      : Promise.resolve({ data: { name: file, mimeType } }),
+  );
+  return { drive: { files: { get } } as any, get };
+}
 
 function mockClient(values: unknown[][][]) {
   const batchGet = jest.fn().mockResolvedValue({
@@ -45,5 +65,35 @@ describe('UT-10 GoogleSheetsGateway (Google Sheets API v4)', () => {
   it('membuat klien JWT bila email + private key tersedia (tanpa panggilan jaringan)', () => {
     const gw = new GoogleSheetsGateway({ clientEmail: 'sa@proj.iam.gserviceaccount.com', privateKey: 'dummy\\nkey' });
     expect(() => (gw as any).getClient()).not.toThrow();
+  });
+
+  it('mengenali error "must not be an Office file" dari Google', () => {
+    expect(isOfficeFileError(officeError())).toBe(true);
+    expect(isOfficeFileError(Object.assign(new Error('Requested entity was not found.'), { code: 404 }))).toBe(false);
+  });
+
+  it('ID file .xlsx di Drive → otomatis dibaca lewat Drive API (files.get alt=media)', async () => {
+    const batchGet = jest.fn().mockRejectedValue(officeError());
+    const { drive, get } = mockDrive('Monitoring_Busdev.xlsx');
+    const gw = new GoogleSheetsGateway({}, { spreadsheets: { values: { batchGet } } } as any, drive);
+    const res = await gw.readSheets('XLSX_FILE_ID', ['BD1', 'Rekap Busdev 1']);
+    expect(get).toHaveBeenCalledWith({ fileId: 'XLSX_FILE_ID', alt: 'media', supportsAllDrives: true }, { responseType: 'arraybuffer' });
+    expect(res.BD1[1][1]).toBe('Nama Proyek');
+    expect(res['Rekap Busdev 1'].length).toBeGreaterThan(20);
+  });
+
+  it('file Drive yang bukan .xlsx ditolak dengan pesan jelas', async () => {
+    const batchGet = jest.fn().mockRejectedValue(officeError());
+    const { drive } = mockDrive('Monitoring_Busdev.xlsx', 'application/msword');
+    const gw = new GoogleSheetsGateway({}, { spreadsheets: { values: { batchGet } } } as any, drive);
+    await expect(gw.readSheets('DOC_ID', ['BD1'])).rejects.toThrow(/bukan .xlsx atau Google Sheet/);
+  });
+
+  it('error lain dari Sheets API tidak memicu Drive API', async () => {
+    const batchGet = jest.fn().mockRejectedValue(Object.assign(new Error('forbidden'), { code: 403 }));
+    const { drive, get } = mockDrive('Monitoring_Busdev.xlsx');
+    const gw = new GoogleSheetsGateway({}, { spreadsheets: { values: { batchGet } } } as any, drive);
+    await expect(gw.readSheets('X', ['BD1'])).rejects.toThrow('forbidden');
+    expect(get).not.toHaveBeenCalled();
   });
 });

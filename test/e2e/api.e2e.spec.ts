@@ -206,6 +206,18 @@ describe('E2E API Dashboard Monitoring', () => {
     gw.failWith = {};
   });
 
+  it('IT-17 file Excel di Drive yang tidak bisa dibaca → pesan cara konversi ke Google Sheet', async () => {
+    gw.failWith['investor-sheet-id'] = Object.assign(
+      new Error('This operation is not supported for this document. The document must not be an Office file. Please use the Drive API to access this file.'),
+      { code: 400 },
+    );
+    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    const inv = res.body.sources.find((s: any) => s.key === 'INV');
+    expect(inv.error).toMatch(/Simpan sebagai Google Spreadsheet/);
+    expect(await prisma.partner.count()).toBe(55);
+    gw.failWith = {};
+  });
+
   it('IT-16 sinkronisasi bersamaan ditolak (409) agar data tidak bentrok', async () => {
     gw.delayMs = 400;
     const first = request(app.getHttpServer()).post('/api/sync').set(TOKEN);
