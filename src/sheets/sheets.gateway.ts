@@ -1,0 +1,14 @@
+import { Grid } from '../parsing/sheet-parsers';
+
+export const SHEETS_GATEWAY = Symbol('SHEETS_GATEWAY');
+
+/**
+ * Abstraksi pembaca spreadsheet. Implementasi utama: Google Sheets API.
+ * Implementasi xlsx dipakai untuk pengembangan offline & pengujian.
+ * Nilai tanggal dikembalikan sebagai serial number (format Google Sheets UNFORMATTED_VALUE).
+ */
+export interface SheetsGateway {
+  readonly name: string;
+  /** Membaca beberapa tab sekaligus dari 1 spreadsheet. Key hasil = nama tab. */
+  readSheets(spreadsheetId: string, sheetNames: string[]): Promise<Record<string, Grid>>;
+}

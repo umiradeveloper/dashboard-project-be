@@ -1,0 +1,164 @@
+// Dashboard Monitoring Busdev & Investor — PT UMIRA
+// Sumber kebenaran data: Google Sheets (dibaca via Google Sheets API).
+// Database MySQL berfungsi sebagai cache terstruktur hasil sinkronisasi.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum Wilayah {
+  W1
+  W2
+}
+
+enum ProjectStatus {
+  AKTIF
+  KALAH
+}
+
+/// 10 tahapan pada header "Tanggal" sheet BD1/BD2 (kolom H–Q)
+enum StageKey {
+  MEET_UP_1
+  TERIMA_DATA_PROYEK
+  SUBMIT_LOI
+  AANWIJZING
+  SUBMIT_PENAWARAN
+  KLARIFIKASI_NEGO
+  LOA
+  KONTRAK
+  INVOICE_DP
+  CAIR_DP
+}
+
+enum MilestoneStatus {
+  DONE // sudah terjadi (tanggal <= tanggal acuan, atau "ok"/"submit")
+  SCHEDULED // tanggal di masa depan → agenda
+  UNKNOWN // diisi "?" → belum pasti
+}
+
+enum PartnerType {
+  INVESTOR
+  JO
+}
+
+enum SyncStatus {
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+/// Sheet BD1 / BD2 — Monitoring Tim Business Development & Tender
+model BusdevProject {
+  id              Int               @id @default(autoincrement())
+  sheetKey        String            @db.VarChar(32)
+  wilayah         Wilayah
+  rowNumber       Int
+  no              Int?
+  namaProyek      String            @db.VarChar(255)
+  lokasi          String?           @db.VarChar(255)
+  paguRaw         String?           @db.VarChar(100)
+  paguMin         Decimal?          @db.Decimal(20, 2)
+  paguMax         Decimal?          @db.Decimal(20, 2)
+  durasiRaw       String?           @db.VarChar(50)
+  durasiBulan     Int?
+  projectStartRaw String?           @db.VarChar(50)
+  projectStart    DateTime?         @db.Date
+  pic             String?           @db.VarChar(255)
+  picList         Json
+  status          ProjectStatus     @default(AKTIF)
+  stageIndex      Int               @default(0)
+  currentStage    StageKey?
+  milestones      BusdevMilestone[]
+  syncedAt        DateTime          @default(now())
+
+  @@unique([sheetKey, rowNumber])
+  @@index([wilayah])
+}
+
+model BusdevMilestone {
+  id        Int             @id @default(autoincrement())
+  projectId Int
+  stage     StageKey
+  order     Int
+  rawValue  String          @db.VarChar(255)
+  date      DateTime?       @db.Date
+  status    MilestoneStatus
+  project   BusdevProject   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, stage])
+  @@index([date])
+}
+
+/// Sheet "Rekap Busdev 1" / "Rekap Busdev 2"
+model RekapBusdev {
+  id         Int      @id @default(autoincrement())
+  sheetKey   String   @db.VarChar(32)
+  wilayah    Wilayah
+  rowNumber  Int
+  no         Int?
+  namaProyek String   @db.VarChar(255)
+  lokasi     String?  @db.VarChar(255)
+  pagu       Decimal? @db.Decimal(20, 2)
+  keterangan String?  @db.VarChar(255)
+  catatan    String?  @db.VarChar(255)
+  syncedAt   DateTime @default(now())
+
+  @@unique([sheetKey, rowNumber])
+  @@index([wilayah])
+}
+
+/// Sheet INV (Monitoring Investor) & JO (Monitoring JO) — struktur kolom identik
+model Partner {
+  id          Int         @id @default(autoincrement())
+  sheetKey    String      @db.VarChar(32)
+  type        PartnerType
+  rowNumber   Int
+  no          Int?
+  nama        String?     @db.VarChar(255)
+  jabatan     String?     @db.VarChar(255)
+  perusahaan  String?     @db.VarChar(255)
+  alamat      String?     @db.VarChar(255)
+  telepon     String?     @db.VarChar(255)
+  teleponList Json
+  email       String?     @db.VarChar(255)
+  bidangUsaha String?     @db.VarChar(255)
+  sumber      String?     @db.VarChar(255)
+  sumberList  Json
+  keterangan  String?     @db.VarChar(500)
+  syncedAt    DateTime    @default(now())
+
+  @@unique([sheetKey, rowNumber])
+  @@index([type])
+}
+
+/// Registri sheet sumber + status sinkronisasi terakhir
+model SheetSource {
+  key           String      @id @db.VarChar(32)
+  label         String      @db.VarChar(100)
+  spreadsheetId String      @db.VarChar(128)
+  sheetName     String      @db.VarChar(100)
+  kind          String      @db.VarChar(20)
+  title         String?     @db.VarChar(255)
+  rowCount      Int         @default(0)
+  meta          Json?
+  lastSyncedAt  DateTime?
+  lastStatus    SyncStatus?
+  lastError     String?     @db.Text
+}
+
+model SyncLog {
+  id         Int        @id @default(autoincrement())
+  trigger    String     @db.VarChar(20)
+  status     SyncStatus
+  startedAt  DateTime   @default(now())
+  finishedAt DateTime?
+  durationMs Int?
+  message    String?    @db.Text
+  details    Json?
+}
