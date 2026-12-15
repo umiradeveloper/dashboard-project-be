@@ -5,6 +5,7 @@ import {
   Grid,
   parseBusdevSheet,
   parsePartnerSheet,
+  parseRecapSheet,
   parseRekapSheet,
 } from '../parsing/sheet-parsers';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,7 +14,7 @@ import { SHEETS_GATEWAY, SheetsGateway } from '../sheets/sheets.gateway';
 export interface SourceResult {
   key: string;
   label: string;
-  status: 'SUCCESS' | 'FAILED';
+  status: 'SUCCESS' | 'FAILED' | 'SKIPPED';
   rows: number;
   warnings: string[];
   error?: string;
@@ -85,8 +86,20 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
             await this.markSource(def, ids[wb], 'FAILED', readError!);
             continue;
           }
+          const grid = grids[def.sheetName];
+          if (grid === undefined) {
+            const msg = `Tab "${def.sheetName}" tidak ditemukan di spreadsheet`;
+            if (def.optional) {
+              results.push({ key: def.key, label: def.label, status: 'SKIPPED', rows: 0, warnings: [], error: `${msg} — dilewati` });
+              await this.markSource(def, ids[wb], 'SKIPPED', `${msg}. Tambahkan tab ini bila ingin ditampilkan.`);
+            } else {
+              results.push({ key: def.key, label: def.label, status: 'FAILED', rows: 0, warnings: [], error: msg });
+              await this.markSource(def, ids[wb], 'FAILED', msg);
+            }
+            continue;
+          }
           try {
-            const r = await this.applySource(def, ids[wb], grids[def.sheetName] || [], ref);
+            const r = await this.applySource(def, ids[wb], grid, ref);
             results.push(r);
           } catch (e) {
             const msg = humanizeError(e);
@@ -100,7 +113,9 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
     }
 
     const failed = results.filter((r) => r.status === 'FAILED').length;
-    const status: SyncStatus = failed === 0 ? 'SUCCESS' : failed === results.length ? 'FAILED' : 'PARTIAL';
+    const skipped = results.filter((r) => r.status === 'SKIPPED').length;
+    const counted = results.length - skipped;
+    const status: SyncStatus = failed === 0 ? 'SUCCESS' : failed === counted ? 'FAILED' : 'PARTIAL';
     const finishedAt = new Date();
     const durationMs = finishedAt.getTime() - startedAt.getTime();
     const totalRows = results.reduce((s, r) => s + r.rows, 0);
@@ -110,7 +125,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
         status,
         finishedAt,
         durationMs,
-        message: `${results.length - failed}/${results.length} sheet berhasil · ${totalRows} baris`,
+        message: `${counted - failed}/${counted} sheet berhasil, ${totalRows} baris${skipped ? `, ${skipped} tab dilewati` : ''}`,
         details: results as unknown as Prisma.InputJsonValue,
       },
     });
@@ -196,6 +211,22 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
           data: parsed.rows.map((r) => ({ ...r, sheetKey: def.key, wilayah: def.wilayah!, syncedAt })),
         }),
       ]);
+    } else if (def.kind === 'RECAP') {
+      const parsed = parseRecapSheet(grid);
+      rows = parsed.rows.length;
+      warnings = parsed.warnings;
+      title = parsed.title;
+      meta = {
+        asOf: parsed.asOf ? parsed.asOf.toISOString().slice(0, 10) : null,
+        modalPct: parsed.modalPct,
+        sheetSubtotals: parsed.sheetSubtotals,
+        sheetTotal: parsed.sheetTotal,
+        warnings: parsed.warnings,
+      } as unknown as Prisma.InputJsonValue;
+      await this.prisma.$transaction([
+        this.prisma.projectRecap.deleteMany({ where: { sheetKey: def.key } }),
+        this.prisma.projectRecap.createMany({ data: parsed.rows.map((r) => ({ ...r, sheetKey: def.key, syncedAt })) }),
+      ]);
     } else {
       const parsed = parsePartnerSheet(grid);
       rows = parsed.rows.length;
@@ -229,9 +260,6 @@ function humanizeError(e: unknown): string {
   const code = err.code ?? err.response?.status;
   if (code === 403) return 'Akses ditolak Google (403). Pastikan sheet sudah di-share ke email service account dan Sheets API aktif.';
   if (code === 404) return 'Spreadsheet tidak ditemukan (404). Periksa GOOGLE_SHEET_*_ID.';
-  if (/not supported for this document|must not be an Office file/i.test(err.message || '')) {
-    return 'ID menunjuk file Excel (.xlsx) di Google Drive, bukan Google Sheet. Buka file di Drive → File › Simpan sebagai Google Spreadsheet, lalu pakai ID file baru.';
-  }
   if (code === 400 && /Unable to parse range/i.test(err.message || '')) return `Nama tab tidak ditemukan: ${err.message}`;
   return err.message || String(e);
 }

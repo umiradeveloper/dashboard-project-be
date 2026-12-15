@@ -15,25 +15,31 @@
     "test": "jest --runInBand",
     "test:unit": "jest --runInBand test/unit",
     "test:e2e": "jest --runInBand test/e2e",
-    "test:cov": "jest --runInBand --coverage"
+    "test:cov": "jest --runInBand --coverage",
+    "user:create": "ts-node --transpile-only src/cli/create-user.ts"
   },
   "dependencies": {
-    "@googleapis/drive": "^12.1.0",
     "@googleapis/sheets": "^9.3.1",
     "@nestjs/common": "^11.1.0",
     "@nestjs/config": "^4.0.0",
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
     "@prisma/client": "6.19.3",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.6.1",
     "exceljs": "^4.4.0",
     "google-auth-library": "^9.15.0",
+    "jsonwebtoken": "^9.0.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
   },
   "devDependencies": {
     "@nestjs/testing": "^11.1.0",
+    "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.14",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.10.0",
     "@types/supertest": "^6.0.2",
     "jest": "^29.7.0",

@@ -66,6 +66,9 @@ export class BusdevService {
       projectStart: dateOnly(r.projectStart),
       currentStageLabel: stage?.label ?? 'Belum mulai',
       progressPct: Math.round((r.stageIndex / STAGES.length) * 100),
+      inProgress: r.milestones
+        .filter((m) => m.status === 'IN_PROGRESS')
+        .map((m) => STAGES.find((s) => s.key === m.stage)!.label),
       nextAgenda: next
         ? { stage: next.stage, label: STAGES.find((s) => s.key === next.stage)!.label, date: dateOnly(next.date) }
         : null,

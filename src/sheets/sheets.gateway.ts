@@ -9,6 +9,6 @@ export const SHEETS_GATEWAY = Symbol('SHEETS_GATEWAY');
  */
 export interface SheetsGateway {
   readonly name: string;
-  /** Membaca beberapa tab sekaligus dari 1 spreadsheet. Key hasil = nama tab. */
+  /** Membaca beberapa tab sekaligus dari 1 spreadsheet. Key hasil = nama tab; tab yang tidak ada tidak dikembalikan. */
   readSheets(spreadsheetId: string, sheetNames: string[]): Promise<Record<string, Grid>>;
 }

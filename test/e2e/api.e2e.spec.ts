@@ -13,11 +13,14 @@ process.env.REFERENCE_DATE = '2026-11-27';
 process.env.SYNC_TOKEN = 'rahasia-uji';
 process.env.SYNC_INTERVAL_MINUTES = '0';
 process.env.NODE_ENV = 'test';
+process.env.JWT_SECRET = 'e2e-secret-0123456789abcdef0123456789abcdef';
 
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
+import { hashPassword } from '../../src/auth/password';
+import { configureApp } from '../../src/main';
 import { Grid } from '../../src/parsing/sheet-parsers';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { SHEETS_GATEWAY, SheetsGateway } from '../../src/sheets/sheets.gateway';
@@ -41,6 +44,7 @@ class FakeGoogleGateway implements SheetsGateway {
 describe('E2E API Dashboard Monitoring', () => {
   let app: INestApplication;
   let prisma: PrismaService;
+  let agent: ReturnType<typeof request.agent>;
   const gw = new FakeGoogleGateway();
   const TOKEN = { 'x-sync-token': 'rahasia-uji' };
 
@@ -50,9 +54,14 @@ describe('E2E API Dashboard Monitoring', () => {
       .useValue(gw)
       .compile();
     app = mod.createNestApplication();
-    app.setGlobalPrefix('api');
+    configureApp(app);
     await app.init();
     prisma = app.get(PrismaService);
+    // akun uji + sesi login (cookie disimpan oleh agent)
+    await prisma.user.deleteMany();
+    await prisma.user.create({ data: { email: 'uji@umira.co.id', name: 'Penguji', passwordHash: await hashPassword('Rahasia123') } });
+    agent = request.agent(app.getHttpServer());
+    await agent.post('/api/auth/login').send({ email: 'uji@umira.co.id', password: 'Rahasia123' }).expect(200);
     await prisma.busdevMilestone.deleteMany();
     await prisma.busdevProject.deleteMany();
     await prisma.rekapBusdev.deleteMany();
@@ -70,19 +79,21 @@ describe('E2E API Dashboard Monitoring', () => {
     expect(res.body).toMatchObject({ status: 'ok', db: 'up' });
   });
 
-  it('IT-02 POST /api/sync tanpa token → 401', async () => {
+  it('IT-02 POST /api/sync tanpa login & tanpa token → 401; token salah → 401', async () => {
     await request(app.getHttpServer()).post('/api/sync').expect(401);
     await request(app.getHttpServer()).post('/api/sync').set('x-sync-token', 'salah').expect(401);
   });
 
   it('IT-03 POST /api/sync → 6 sheet tersinkron dari Google Sheets (2 panggilan batchGet)', async () => {
-    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200); // skrip/cron: token tanpa login
     expect(res.body.status).toBe('SUCCESS');
     expect(res.body.gateway).toBe('google');
     const rows = Object.fromEntries(res.body.sources.map((s: any) => [s.key, s.rows]));
-    expect(rows).toEqual({ BD1: 17, BD2: 23, REKAP1: 16, REKAP2: 22, INV: 35, JO: 20 });
+    expect(rows).toEqual({ BD1: 17, BD2: 23, REKAP1: 16, REKAP2: 22, REKAPITULASI: 0, INV: 35, JO: 20 });
+    // file 27 Nov belum punya tab REKAPITULASI PROYEK → dilewati, sinkronisasi tetap SUCCESS
+    expect(res.body.sources.find((s: any) => s.key === 'REKAPITULASI').status).toBe('SKIPPED');
     expect(gw.calls).toEqual([
-      { id: 'busdev-sheet-id', sheets: ['BD1', 'BD2', 'Rekap Busdev 1', 'Rekap Busdev 2'] },
+      { id: 'busdev-sheet-id', sheets: ['BD1', 'BD2', 'Rekap Busdev 1', 'Rekap Busdev 2', 'REKAPITULASI PROYEK'] },
       { id: 'investor-sheet-id', sheets: ['INV', 'JO'] },
     ]);
   });
@@ -95,13 +106,13 @@ describe('E2E API Dashboard Monitoring', () => {
   });
 
   it('IT-05 sinkronisasi ulang bersifat idempoten (tidak menggandakan data)', async () => {
-    await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    await agent.post('/api/sync').set(TOKEN).expect(200);
     expect(await prisma.busdevProject.count()).toBe(40);
     expect(await prisma.partner.count()).toBe(55);
   });
 
   it('IT-06 GET /api/dashboard/summary → KPI & total pagu sama dengan sheet', async () => {
-    const res = await request(app.getHttpServer()).get('/api/dashboard/summary').expect(200);
+    const res = await agent.get('/api/dashboard/summary').expect(200);
     const b = res.body.busdev;
     expect(res.body.referenceDate).toBe('2026-11-27');
     expect(b.totalProjects).toBe(40);
@@ -118,7 +129,7 @@ describe('E2E API Dashboard Monitoring', () => {
   });
 
   it('IT-07 agenda terurut tanggal & hanya berisi tanggal valid', async () => {
-    const res = await request(app.getHttpServer()).get('/api/dashboard/summary').expect(200);
+    const res = await agent.get('/api/dashboard/summary').expect(200);
     const dates = res.body.busdev.agenda.map((a: any) => a.date);
     expect([...dates].sort()).toEqual(dates);
     dates.forEach((d: string) => expect(d).toMatch(/^\d{4}-\d{2}-\d{2}$/));
@@ -126,7 +137,7 @@ describe('E2E API Dashboard Monitoring', () => {
   });
 
   it('IT-08 GET /api/busdev filter wilayah, pencarian, PIC', async () => {
-    const s = request(app.getHttpServer());
+    const s = agent;
     expect((await s.get('/api/busdev?wilayah=W1').expect(200)).body).toHaveLength(17);
     expect((await s.get('/api/busdev?wilayah=W2').expect(200)).body).toHaveLength(23);
     const q = (await s.get('/api/busdev?search=ITDC').expect(200)).body;
@@ -139,26 +150,26 @@ describe('E2E API Dashboard Monitoring', () => {
   });
 
   it('IT-09 GET /api/busdev/:id → detail 10 tahapan + agenda berikutnya; 404 bila tidak ada', async () => {
-    const list = (await request(app.getHttpServer()).get('/api/busdev?search=Adisumarmo')).body;
-    const res = await request(app.getHttpServer()).get(`/api/busdev/${list[0].id}`).expect(200);
+    const list = (await agent.get('/api/busdev?search=Adisumarmo')).body;
+    const res = await agent.get(`/api/busdev/${list[0].id}`).expect(200);
     expect(res.body.paguRaw).toBe('12,6M!2,1M');
     expect(res.body.nextAgenda).toEqual({ stage: 'AANWIJZING', label: 'Aanwijzing', date: '2026-11-30' });
     expect(res.body.milestones.map((m: any) => m.stage)).toEqual(['TERIMA_DATA_PROYEK', 'AANWIJZING', 'SUBMIT_PENAWARAN', 'LOA']);
-    await request(app.getHttpServer()).get('/api/busdev/999999').expect(404);
-    await request(app.getHttpServer()).get('/api/busdev/abc').expect(400);
+    await agent.get('/api/busdev/999999').expect(404);
+    await agent.get('/api/busdev/abc').expect(400);
   });
 
   it('IT-10 GET /api/rekap → total dihitung = total di sheet', async () => {
-    const res = await request(app.getHttpServer()).get('/api/rekap').expect(200);
+    const res = await agent.get('/api/rekap').expect(200);
     expect(res.body.groups).toHaveLength(2);
     res.body.groups.forEach((g: any) => expect(g.totalMatches).toBe(true));
-    const w2 = (await request(app.getHttpServer()).get('/api/rekap?wilayah=W2')).body.groups;
+    const w2 = (await agent.get('/api/rekap?wilayah=W2')).body.groups;
     expect(w2).toHaveLength(1);
     expect(w2[0].rows).toHaveLength(22);
   });
 
   it('IT-11 GET /api/partners filter tipe, pencarian, sumber + tautan WhatsApp', async () => {
-    const s = request(app.getHttpServer());
+    const s = agent;
     expect((await s.get('/api/partners?type=INVESTOR')).body).toHaveLength(35);
     expect((await s.get('/api/partners?type=JO')).body).toHaveLength(20);
     const y = (await s.get('/api/partners?type=INVESTOR&sumber=Yuwono')).body;
@@ -172,22 +183,22 @@ describe('E2E API Dashboard Monitoring', () => {
   });
 
   it('IT-12 GET /api/partners/facets', async () => {
-    const res = await request(app.getHttpServer()).get('/api/partners/facets').expect(200);
+    const res = await agent.get('/api/partners/facets').expect(200);
     expect(res.body.sumber[0]).toEqual({ name: 'Fauzie', total: 34 });
   });
 
   it('IT-13 GET /api/sync/status & /api/sync/logs', async () => {
-    const st = (await request(app.getHttpServer()).get('/api/sync/status').expect(200)).body;
-    expect(st.sheets).toHaveLength(6);
-    st.sheets.forEach((s: any) => expect(s.lastStatus).toBe('SUCCESS'));
-    const logs = (await request(app.getHttpServer()).get('/api/sync/logs').expect(200)).body;
+    const st = (await agent.get('/api/sync/status').expect(200)).body;
+    expect(st.sheets).toHaveLength(7);
+    st.sheets.forEach((s: any) => expect(s.lastStatus).toBe(s.key === 'REKAPITULASI' ? 'SKIPPED' : 'SUCCESS'));
+    const logs = (await agent.get('/api/sync/logs').expect(200)).body;
     expect(logs.length).toBeGreaterThanOrEqual(2);
-    expect(logs[0].message).toMatch(/6\/6 sheet berhasil/);
+    expect(logs[0].message).toMatch(/6\/6 sheet berhasil, \d+ baris, 1 tab dilewati/);
   });
 
   it('IT-14 Google menolak akses (403) pada 1 workbook → PARTIAL, data lama tetap ada', async () => {
     gw.failWith['investor-sheet-id'] = Object.assign(new Error('The caller does not have permission'), { code: 403 });
-    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    const res = await agent.post('/api/sync').set(TOKEN).expect(200);
     expect(res.body.status).toBe('PARTIAL');
     const inv = res.body.sources.find((s: any) => s.key === 'INV');
     expect(inv.status).toBe('FAILED');
@@ -199,31 +210,19 @@ describe('E2E API Dashboard Monitoring', () => {
   it('IT-15 semua sumber gagal (404) → FAILED dengan pesan yang dapat ditindaklanjuti', async () => {
     gw.failWith['busdev-sheet-id'] = Object.assign(new Error('Requested entity was not found.'), { code: 404 });
     gw.failWith['investor-sheet-id'] = Object.assign(new Error('Requested entity was not found.'), { code: 404 });
-    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    const res = await agent.post('/api/sync').set(TOKEN).expect(200);
     expect(res.body.status).toBe('FAILED');
     expect(res.body.sources[0].error).toMatch(/GOOGLE_SHEET_\*_ID/);
     expect(await prisma.busdevProject.count()).toBe(40);
     gw.failWith = {};
   });
 
-  it('IT-17 file Excel di Drive yang tidak bisa dibaca → pesan cara konversi ke Google Sheet', async () => {
-    gw.failWith['investor-sheet-id'] = Object.assign(
-      new Error('This operation is not supported for this document. The document must not be an Office file. Please use the Drive API to access this file.'),
-      { code: 400 },
-    );
-    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
-    const inv = res.body.sources.find((s: any) => s.key === 'INV');
-    expect(inv.error).toMatch(/Simpan sebagai Google Spreadsheet/);
-    expect(await prisma.partner.count()).toBe(55);
-    gw.failWith = {};
-  });
-
   it('IT-16 sinkronisasi bersamaan ditolak (409) agar data tidak bentrok', async () => {
     gw.delayMs = 400;
-    const first = request(app.getHttpServer()).post('/api/sync').set(TOKEN);
+    const first = agent.post('/api/sync').set(TOKEN);
     const p1 = first.then((r) => r);
     await new Promise((r) => setTimeout(r, 100));
-    await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(409);
+    await agent.post('/api/sync').set(TOKEN).expect(409);
     expect((await p1).status).toBe(200);
     gw.delayMs = 0;
   });

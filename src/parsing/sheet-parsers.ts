@@ -1,6 +1,7 @@
 import {
   CellValue,
   cellText,
+  parseUpdateDate,
   isUnknown,
   normalizeHeader,
   normalizePhones,
@@ -27,7 +28,7 @@ export const STAGES = [
 ] as const;
 
 export type StageKeyT = (typeof STAGES)[number]['key'];
-export type MilestoneStatusT = 'DONE' | 'SCHEDULED' | 'UNKNOWN';
+export type MilestoneStatusT = 'DONE' | 'SCHEDULED' | 'IN_PROGRESS' | 'LOST' | 'UNKNOWN';
 
 export interface ParsedMilestone {
   stage: StageKeyT;
@@ -210,6 +211,8 @@ export function parseBusdevSheet(grid: Grid, ref: Date): ParsedBusdevSheet {
       let status: MilestoneStatusT;
       let date: Date | null = null;
       if (isUnknown(v)) status = 'UNKNOWN';
+      else if (/^(wip|on ?progress|proses)$/i.test(raw)) status = 'IN_PROGRESS';
+      else if (/^(lost|kalah|gugur|gagal)$/i.test(raw)) status = 'LOST';
       else {
         date = parseStageDate(v, ref);
         if (date) status = date.getTime() > ref.getTime() ? 'SCHEDULED' : 'DONE';
@@ -227,8 +230,13 @@ export function parseBusdevSheet(grid: Grid, ref: Date): ParsedBusdevSheet {
     const reached = milestones.filter((m) => m.status === 'DONE');
     const last = reached.length ? reached.reduce((a, b) => (b.order > a.order ? b : a)) : null;
     if (typeof paguV === 'string' && pagu.ambiguous) {
-      warnings.push(`Baris ${r + 1} (${nama}): pagu "${cellText(paguV)}" tidak baku — dibaca sebagai rentang`);
+      warnings.push(
+        pagu.min === null
+          ? `Baris ${r + 1} (${nama}): pagu "${cellText(paguV)}" tanpa satuan (M/jt) — tidak dihitung`
+          : `Baris ${r + 1} (${nama}): pagu "${cellText(paguV)}" tidak baku — dibaca sebagai rentang`,
+      );
     }
+    const lost = milestones.some((m) => m.status === 'LOST');
 
     projects.push({
       rowNumber: r + 1,
@@ -244,7 +252,7 @@ export function parseBusdevSheet(grid: Grid, ref: Date): ParsedBusdevSheet {
       projectStart: parseMonthDate(startV),
       pic: picRaw,
       picList: splitList(picRaw),
-      status: /\bkalah\b/i.test(nama) ? 'KALAH' : 'AKTIF',
+      status: lost || /\bkalah\b/i.test(nama) ? 'KALAH' : 'AKTIF',
       stageIndex: last ? last.order : 0,
       currentStage: last ? last.stage : null,
       milestones,
@@ -354,4 +362,159 @@ export function parsePartnerSheet(grid: Grid): ParsedPartnerSheet {
     });
   }
   return { title: findTitle(grid, h), rows, warnings };
+}
+
+// ─────────────────────────────────────────────────────────────
+// REKAPITULASI PROYEK
+// ─────────────────────────────────────────────────────────────
+export interface ParsedRecapRow {
+  rowNumber: number;
+  wilayah: 'W1' | 'W2' | null;
+  no: number | null;
+  namaProyek: string;
+  owner: string | null;
+  lokasi: string | null;
+  nilai: number | null;
+  modalAwal: number | null;
+  kontakRaw: string | null;
+  kontakNama: string | null;
+  kontakJabatan: string | null;
+  kontakTelepon: string | null;
+}
+
+export interface RecapAmount {
+  nilai: number | null;
+  modal: number | null;
+}
+
+export interface ParsedRecapSheet {
+  title: string | null;
+  asOf: Date | null;
+  /** Persentase modal awal dari judul kolom, mis. "Modal Awal Proyek (30%)" → 30 */
+  modalPct: number | null;
+  rows: ParsedRecapRow[];
+  sheetSubtotals: Partial<Record<'W1' | 'W2', RecapAmount>>;
+  sheetTotal: RecapAmount | null;
+  computedSubtotals: Record<'W1' | 'W2', { nilai: number; modal: number }>;
+  computedTotal: { nilai: number; modal: number };
+  warnings: string[];
+}
+
+const num = (v: CellValue): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const PHONE = /^\+?[\d\s().-]{8,}$/;
+
+/** "Ibu Rahma;Quanta QS; 082314346065" → nama, jabatan, telepon. Urutan bebas, telepon dikenali dari angkanya. */
+export function parseContact(v: CellValue): { nama: string | null; jabatan: string | null; telepon: string | null } {
+  const s = cellText(v);
+  if (!s || isUnknown(s)) return { nama: null, jabatan: null, telepon: null };
+  const parts = s.split(/\s*;\s*|\s+-\s+/).map((x) => x.trim()).filter(Boolean);
+  const phones = parts.filter((p) => PHONE.test(p) && p.replace(/\D/g, '').length >= 8);
+  const words = parts.filter((p) => !phones.includes(p));
+  return {
+    nama: words[0] ?? null,
+    jabatan: words.length > 1 ? words.slice(1).join(', ') : null,
+    telepon: phones.length ? phones.flatMap((p) => (p.startsWith('+') ? [p.replace(/\s+/g, '')] : normalizePhones(p))).join(' ; ') : null,
+  };
+}
+
+export function parseRecapSheet(grid: Grid): ParsedRecapSheet {
+  const warnings: string[] = [];
+  const h = findHeaderRow(grid);
+  const header = (grid[h] || []).map((v) => normalizeHeader(v));
+  const find = (...prefixes: string[]) => {
+    const i = header.findIndex((x) => prefixes.some((p) => x === p || x.startsWith(p)));
+    return i === -1 ? null : i;
+  };
+  const c = {
+    nama: find('nama proyek', 'proyek'),
+    owner: find('owner', 'pemilik'),
+    lokasi: find('lokasi'),
+    nilai: find('nilai proyek', 'nilai'),
+    modal: find('modal'),
+    kontak: find('kontak', 'contact'),
+  };
+  if (c.nama === null) throw new Error('Kolom "Nama Proyek" tidak ditemukan');
+  const get = (r: number, k: keyof typeof c) => (c[k] === null ? null : at(grid, r, c[k]!));
+  const modalHeader = c.modal === null ? '' : cellText(at(grid, h, c.modal)) || '';
+  const pctMatch = modalHeader.match(/(\d+(?:[.,]\d+)?)\s*%/);
+  const modalPct = pctMatch ? Number(pctMatch[1].replace(',', '.')) : null;
+  const title = findTitle(grid, h);
+
+  const rows: ParsedRecapRow[] = [];
+  const sheetSubtotals: ParsedRecapSheet['sheetSubtotals'] = {};
+  let sheetTotal: RecapAmount | null = null;
+  let wilayah: 'W1' | 'W2' | null = null;
+
+  for (let r = h + 1; r < grid.length; r++) {
+    const a = cellText(at(grid, r, 0));
+    const nama = cellText(at(grid, r, c.nama));
+    // judul kelompok: "Wilayah 1" di kolom A (sel gabungan) atau di kolom nama tanpa nomor
+    // (Google Sheets mengisi sel gabungan hanya di sel pertama; Excel menyalin nilainya ke semua sel gabungan)
+    const groupLabel = !nama || nama === a ? a : !a && /^wilayah\s*\d+$/i.test(nama) ? nama : null;
+    const w = groupLabel?.match(/^wilayah\s*(\d+)/i);
+    if (w) {
+      wilayah = w[1] === '1' ? 'W1' : w[1] === '2' ? 'W2' : null;
+      if (!wilayah) warnings.push(`Baris ${r + 1}: "${a || nama}" bukan Wilayah 1/2`);
+      continue;
+    }
+    const label = nama || a || '';
+    if (/^sub\s*total/i.test(label)) {
+      const key = (label.match(/wilayah\s*(\d)/i)?.[1] === '2' ? 'W2' : label.match(/wilayah\s*(\d)/i)?.[1] === '1' ? 'W1' : wilayah) as 'W1' | 'W2' | null;
+      if (key) sheetSubtotals[key] = { nilai: num(get(r, 'nilai')), modal: num(get(r, 'modal')) };
+      continue;
+    }
+    if (/^(grand\s*)?total$/i.test(label)) {
+      sheetTotal = { nilai: num(get(r, 'nilai')), modal: num(get(r, 'modal')) };
+      continue;
+    }
+    if (!nama) continue;
+    const no = rowNo(at(grid, r, 0));
+    const nilai = num(get(r, 'nilai'));
+    let modal = num(get(r, 'modal'));
+    if (nilai === null && modal === 0) modal = null; // rumus 30% × kosong
+    if (nilai !== null && modal === null && modalPct !== null) modal = (nilai * modalPct) / 100;
+    const kontakRaw = cellText(get(r, 'kontak'));
+    const k = parseContact(kontakRaw);
+    if (!wilayah) warnings.push(`Baris ${r + 1} (${nama}): tidak berada di bawah judul Wilayah 1/2`);
+    rows.push({
+      rowNumber: r + 1,
+      wilayah,
+      no,
+      namaProyek: nama,
+      owner: textOrNull(get(r, 'owner')),
+      lokasi: textOrNull(get(r, 'lokasi')),
+      nilai,
+      modalAwal: modal,
+      kontakRaw,
+      kontakNama: k.nama,
+      kontakJabatan: k.jabatan,
+      kontakTelepon: k.telepon,
+    });
+  }
+
+  // pemeriksaan data
+  const seen = new Map<number, string[]>();
+  rows.forEach((x) => x.no !== null && seen.set(x.no, [...(seen.get(x.no) || []), x.namaProyek]));
+  seen.forEach((names, no) => names.length > 1 && warnings.push(`No ${no} dipakai ${names.length} kali: ${names.join(' & ')}`));
+  const noValue = rows.filter((x) => x.nilai === null);
+  if (noValue.length) warnings.push(`${noValue.length} proyek belum ada nilai: ${noValue.map((x) => x.namaProyek).join(', ')}`);
+
+  const sum = (xs: ParsedRecapRow[], k: 'nilai' | 'modalAwal') => xs.reduce((s, x) => s + (x[k] ?? 0), 0);
+  const computedSubtotals = {
+    W1: { nilai: sum(rows.filter((x) => x.wilayah === 'W1'), 'nilai'), modal: sum(rows.filter((x) => x.wilayah === 'W1'), 'modalAwal') },
+    W2: { nilai: sum(rows.filter((x) => x.wilayah === 'W2'), 'nilai'), modal: sum(rows.filter((x) => x.wilayah === 'W2'), 'modalAwal') },
+  };
+  const computedTotal = { nilai: sum(rows, 'nilai'), modal: sum(rows, 'modalAwal') };
+  const off = (a: number | null | undefined, b: number) => a !== null && a !== undefined && Math.abs(a - b) > 1;
+  (['W1', 'W2'] as const).forEach((w) => {
+    const st = sheetSubtotals[w];
+    if (st && (off(st.nilai, computedSubtotals[w].nilai) || off(st.modal, computedSubtotals[w].modal))) {
+      warnings.push(`Subtotal ${w === 'W1' ? 'Wilayah 1' : 'Wilayah 2'} di sheet berbeda dengan jumlah barisnya`);
+    }
+  });
+  if (sheetTotal && (off(sheetTotal.nilai, computedTotal.nilai) || off(sheetTotal.modal, computedTotal.modal))) {
+    warnings.push('TOTAL di sheet berbeda dengan jumlah semua baris');
+  }
+
+  return { title, asOf: parseUpdateDate(title), modalPct, rows, sheetSubtotals, sheetTotal, computedSubtotals, computedTotal, warnings };
 }

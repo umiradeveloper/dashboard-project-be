@@ -36,8 +36,10 @@ enum StageKey {
 }
 
 enum MilestoneStatus {
-  DONE // sudah terjadi (tanggal <= tanggal acuan, atau "ok"/"submit")
+  DONE // sudah terjadi (tanggal <= tanggal acuan, atau "ok"/"submit"/"KAK")
   SCHEDULED // tanggal di masa depan → agenda
+  IN_PROGRESS // diisi "WIP" → sedang berjalan, belum selesai
+  LOST // diisi "LOST" → tender gugur/kalah di tahap ini
   UNKNOWN // diisi "?" → belum pasti
 }
 
@@ -51,6 +53,7 @@ enum SyncStatus {
   SUCCESS
   PARTIAL
   FAILED
+  SKIPPED // tab opsional belum ada di spreadsheet
 }
 
 /// Sheet BD1 / BD2 — Monitoring Tim Business Development & Tender
@@ -113,6 +116,28 @@ model RekapBusdev {
   @@index([wilayah])
 }
 
+/// Sheet "REKAPITULASI PROYEK" — proyek yang sedang dikejar beserta nilai, modal awal & kontak
+model ProjectRecap {
+  id            Int      @id @default(autoincrement())
+  sheetKey      String   @db.VarChar(32)
+  wilayah       Wilayah?
+  rowNumber     Int
+  no            Int?
+  namaProyek    String   @db.VarChar(255)
+  owner         String?  @db.VarChar(255)
+  lokasi        String?  @db.VarChar(255)
+  nilai         Decimal? @db.Decimal(20, 2)
+  modalAwal     Decimal? @db.Decimal(20, 2)
+  kontakRaw     String?  @db.VarChar(500)
+  kontakNama    String?  @db.VarChar(255)
+  kontakJabatan String?  @db.VarChar(255)
+  kontakTelepon String?  @db.VarChar(100)
+  syncedAt      DateTime @default(now())
+
+  @@unique([sheetKey, rowNumber])
+  @@index([wilayah])
+}
+
 /// Sheet INV (Monitoring Investor) & JO (Monitoring JO) — struktur kolom identik
 model Partner {
   id          Int         @id @default(autoincrement())
@@ -161,4 +186,18 @@ model SyncLog {
   durationMs Int?
   message    String?    @db.Text
   details    Json?
+}
+
+/// Akun login dashboard (email & password). Satu peran: semua pengguna aktif punya akses penuh.
+model User {
+  id           Int       @id @default(autoincrement())
+  email        String    @unique @db.VarChar(191)
+  name         String    @db.VarChar(100)
+  passwordHash String    @db.VarChar(100)
+  isActive     Boolean   @default(true)
+  /// Naik setiap ganti/reset password atau dinonaktifkan → sesi lama otomatis tidak berlaku
+  tokenVersion Int       @default(0)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
 }

@@ -3,19 +3,21 @@ import { dateOnly, plain } from '../common/serialize';
 import { referenceDate } from '../config/sources';
 import { STAGES } from '../parsing/sheet-parsers';
 import { PrismaService } from '../prisma/prisma.service';
+import { RecapService } from '../recap/recap.service';
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly recap: RecapService) {}
 
   async summary() {
     const ref = referenceDate();
-    const [projects, rekap, partners, sources, lastSync] = await Promise.all([
+    const [projects, rekap, partners, sources, lastSync, rekapitulasi] = await Promise.all([
       this.prisma.busdevProject.findMany({ include: { milestones: true } }),
       this.prisma.rekapBusdev.findMany(),
       this.prisma.partner.findMany(),
       this.prisma.sheetSource.findMany(),
       this.prisma.syncLog.findFirst({ where: { status: { not: 'RUNNING' } }, orderBy: { id: 'desc' } }),
+      this.recap.summary(),
     ]);
 
     const byW = (w: 'W1' | 'W2') => projects.filter((p) => p.wilayah === w);
@@ -107,6 +109,7 @@ export class DashboardService {
         lost: projects.filter((p) => p.status === 'KALAH').length,
         withPenawaran: projects.filter((p) => p.stageIndex >= 5).length,
         reachedLoa: projects.filter((p) => p.stageIndex >= 7).length,
+        inProgress: projects.filter((p) => p.status === 'AKTIF' && p.milestones.some((m) => m.status === 'IN_PROGRESS')).length,
         perWilayah: (['W1', 'W2'] as const).map((w) => ({
           wilayah: w,
           projects: byW(w).length,
@@ -125,6 +128,7 @@ export class DashboardService {
         picWorkload,
         topProjects,
       },
+      rekapitulasi,
       partners: {
         investor: inv.length,
         jo: jo.length,

@@ -243,3 +243,21 @@ export function normalizeHeader(v: CellValue): string {
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
+
+const BULAN_PANJANG: Record<string, number> = {
+  januari: 1, februari: 2, maret: 3, april: 4, mei: 5, juni: 6, juli: 7, agustus: 8,
+  september: 9, oktober: 10, november: 11, desember: 12,
+};
+
+/** "REKAPITULASI PROYEK UPDATE 11 DESEMBER 2026" → 2026-12-11 (juga "11 Des 2026", "11/12/2026"). */
+export function parseUpdateDate(title: string | null | undefined): Date | null {
+  if (!title) return null;
+  const m = title.match(/(\d{1,2})\s+([a-zA-Z]+)\s+(\d{4})/);
+  if (m) {
+    const word = m[2].toLowerCase();
+    const month = BULAN_PANJANG[word] ?? BULAN[word.slice(0, 3)];
+    if (month) return utcDate(Number(m[3]), month, Number(m[1]));
+  }
+  const d = title.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
+  return d ? utcDate(Number(d[3]), Number(d[2]), Number(d[1])) : null;
+}
