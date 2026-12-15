@@ -10,6 +10,13 @@ import { hashPassword, normalizeEmail, passwordProblem, verifyPassword } from '.
 interface TokenPayload {
   sub: number;
   tv: number;
+  exp?: number;
+}
+
+/** Info sesi untuk browser: kapan berakhir + jam server (agar selisih jam komputer tidak berpengaruh). */
+export function sessionInfo(token: string) {
+  const exp = (jwt.decode(token) as TokenPayload | null)?.exp;
+  return { expiresAt: exp ? new Date(exp * 1000).toISOString() : null, serverTime: new Date().toISOString() };
 }
 
 export function publicUser(u: User) {
@@ -69,7 +76,7 @@ export class AuthService {
     }
     const user = await this.prisma.user.findUnique({ where: { id: Number(payload.sub) } });
     if (!user || !user.isActive || user.tokenVersion !== payload.tv) return null;
-    return { id: user.id, email: user.email, name: user.name };
+    return { id: user.id, email: user.email, name: user.name, exp: payload.exp };
   }
 
   async changePassword(userId: number, current: unknown, next: unknown) {

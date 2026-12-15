@@ -14,7 +14,7 @@ import {
 import type { Request, Response } from 'express';
 import { cookieOptions, SESSION_COOKIE } from './auth/auth.config';
 import { AllowSyncToken, CurrentUser, Public, SessionUser } from './auth/auth.decorators';
-import { AuthService } from './auth/auth.service';
+import { AuthService, sessionInfo } from './auth/auth.service';
 import { CreateUserInput, UpdateUserInput, UsersService } from './users/users.service';
 import { BusdevQuery, BusdevService } from './busdev/busdev.service';
 import { plain } from './common/serialize';
@@ -147,7 +147,7 @@ export class AuthController {
   async login(@Body() body: { email?: unknown; password?: unknown }, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const { user, token } = await this.auth.login(body?.email, body?.password, req.ip || 'unknown');
     res.cookie(SESSION_COOKIE, token, cookieOptions());
-    return { user };
+    return { user, ...sessionInfo(token) };
   }
 
   @Public()
@@ -161,7 +161,12 @@ export class AuthController {
 
   @Get('me')
   me(@CurrentUser() user: SessionUser) {
-    return { user };
+    const { exp, ...rest } = user;
+    return {
+      user: rest,
+      expiresAt: exp ? new Date(exp * 1000).toISOString() : null,
+      serverTime: new Date().toISOString(),
+    };
   }
 
   @Post('change-password')
@@ -173,7 +178,7 @@ export class AuthController {
   ) {
     const out = await this.auth.changePassword(user.id, body?.currentPassword, body?.newPassword);
     res.cookie(SESSION_COOKIE, out.token, cookieOptions());
-    return { user: out.user };
+    return { user: out.user, ...sessionInfo(out.token) };
   }
 }
 

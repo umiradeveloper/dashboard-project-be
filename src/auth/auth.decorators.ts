@@ -13,6 +13,8 @@ export interface SessionUser {
   id: number;
   email: string;
   name: string;
+  /** Waktu sesi berakhir (epoch detik, dari token) */
+  exp?: number;
 }
 
 export const CurrentUser = createParamDecorator((_: unknown, ctx: ExecutionContext): SessionUser | undefined => {

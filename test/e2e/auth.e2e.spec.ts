@@ -72,6 +72,12 @@ describe('E2E Login & Pengguna', () => {
     expect(JSON.stringify(res.body)).not.toMatch(/passwordHash|\$2[aby]\$/);
     const me = await request(server()).get('/api/auth/me').set('Cookie', cookie.split(';')[0]).expect(200);
     expect(me.body.user.email).toBe('admin@umira.co.id');
+    expect(me.body.user.exp).toBeUndefined();
+    // waktu berakhir sesi = 12 jam setelah login (SESSION_HOURS default), dihitung dari jam server
+    const left = Date.parse(me.body.expiresAt) - Date.parse(me.body.serverTime);
+    expect(left).toBeGreaterThan(12 * 3600_000 - 60_000);
+    expect(left).toBeLessThanOrEqual(12 * 3600_000);
+    expect(Date.parse(res.body.expiresAt)).toBe(Date.parse(me.body.expiresAt));
   });
 
   it('AU-04 email tidak peka huruf besar/kecil & spasi', async () => {
