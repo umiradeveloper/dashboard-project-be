@@ -171,6 +171,8 @@ model SheetSource {
   kind          String      @db.VarChar(20)
   title         String?     @db.VarChar(255)
   rowCount      Int         @default(0)
+  /// Tab disembunyikan di Google Sheets → menu dashboard ikut disembunyikan
+  hidden        Boolean     @default(false)
   meta          Json?
   lastSyncedAt  DateTime?
   lastStatus    SyncStatus?

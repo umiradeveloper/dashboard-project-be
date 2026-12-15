@@ -1,10 +1,10 @@
 import { a1Sheet, GoogleSheetsGateway } from '../../src/sheets/google-sheets.gateway';
 
-function mockClient(values: unknown[][][], titles: string[] = ['BD1', 'Rekap Busdev 1', 'INV', 'JO']) {
+function mockClient(values: unknown[][][], titles: string[] = ['BD1', 'Rekap Busdev 1', 'INV', 'JO'], hidden: string[] = []) {
   const batchGet = jest.fn().mockResolvedValue({
     data: { valueRanges: values.map((v) => ({ values: v })) },
   });
-  const get = jest.fn().mockResolvedValue({ data: { sheets: titles.map((title) => ({ properties: { title } })) } });
+  const get = jest.fn().mockResolvedValue({ data: { sheets: titles.map((title) => ({ properties: { title, hidden: hidden.includes(title) || undefined } })) } });
   return { client: { spreadsheets: { get, values: { batchGet } } } as any, batchGet, get };
 }
 
@@ -51,8 +51,19 @@ describe('UT-10 GoogleSheetsGateway (Google Sheets API v4)', () => {
   it('tab yang belum ada tidak diminta ke batchGet (agar tab lain tetap terbaca) dan tidak dikembalikan', async () => {
     const { client, batchGet, get } = mockClient([[['No']]], ['BD1', 'BD2']);
     const res = await new GoogleSheetsGateway({}, client).readSheets('X', ['BD1', 'REKAPITULASI PROYEK']);
-    expect(get).toHaveBeenCalledWith({ spreadsheetId: 'X', fields: 'sheets.properties.title' });
+    expect(get).toHaveBeenCalledWith({ spreadsheetId: 'X', fields: 'sheets.properties(title,hidden)' });
     expect(batchGet.mock.calls[0][0].ranges).toEqual(["'BD1'!A1:Z1000"]);
     expect(Object.keys(res)).toEqual(['BD1']);
+  });
+
+  it('mencatat tab yang disembunyikan (hidden) per spreadsheet; tab tersembunyi tetap dibaca', async () => {
+    const { client, batchGet } = mockClient([[['No']], [['No']]], ['BD1', 'BD2', 'REKAPITULASI PROYEK'], ['BD1', 'BD2']);
+    const gw = new GoogleSheetsGateway({}, client);
+    expect(gw.hiddenSheets('X')).toEqual([]); // belum pernah dibaca
+    const res = await gw.readSheets('X', ['BD1', 'REKAPITULASI PROYEK']);
+    expect(Object.keys(res)).toEqual(['BD1', 'REKAPITULASI PROYEK']);
+    expect(batchGet.mock.calls[0][0].ranges).toHaveLength(2);
+    expect(gw.hiddenSheets('X')).toEqual(['BD1', 'BD2']);
+    expect(gw.hiddenSheets('Y')).toEqual([]);
   });
 });

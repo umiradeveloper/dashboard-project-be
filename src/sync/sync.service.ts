@@ -18,6 +18,8 @@ export interface SourceResult {
   rows: number;
   warnings: string[];
   error?: string;
+  /** Tab disembunyikan di spreadsheet (data tetap disinkronkan, menu disembunyikan) */
+  hidden?: boolean;
 }
 
 export interface SyncResult {
@@ -75,8 +77,10 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
         const defs = sources.filter((s) => s.workbook === wb);
         let grids: Record<string, Grid> | null = null;
         let readError: string | null = null;
+        let hidden = new Set<string>();
         try {
           grids = await this.gateway.readSheets(ids[wb], defs.map((d) => d.sheetName));
+          hidden = new Set(this.gateway.hiddenSheets?.(ids[wb]) ?? []);
         } catch (e) {
           readError = humanizeError(e);
         }
@@ -99,7 +103,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
             continue;
           }
           try {
-            const r = await this.applySource(def, ids[wb], grid, ref);
+            const r = await this.applySource(def, ids[wb], grid, ref, hidden.has(def.sheetName));
             results.push(r);
           } catch (e) {
             const msg = humanizeError(e);
@@ -154,7 +158,7 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Mengganti isi tabel untuk 1 sheet secara atomik (transaksi). */
-  private async applySource(def: SourceDef, spreadsheetId: string, grid: Grid, ref: Date): Promise<SourceResult> {
+  private async applySource(def: SourceDef, spreadsheetId: string, grid: Grid, ref: Date, hidden = false): Promise<SourceResult> {
     if (!grid.length) throw new Error(`Tab "${def.sheetName}" kosong atau tidak ditemukan`);
     const syncedAt = new Date();
     let rows = 0;
@@ -244,14 +248,14 @@ export class SyncService implements OnModuleInit, OnModuleDestroy {
       where: { key: def.key },
       create: {
         key: def.key, label: def.label, spreadsheetId, sheetName: def.sheetName, kind: def.kind,
-        title, rowCount: rows, meta, lastSyncedAt: syncedAt, lastStatus: 'SUCCESS', lastError: null,
+        title, rowCount: rows, hidden, meta, lastSyncedAt: syncedAt, lastStatus: 'SUCCESS', lastError: null,
       },
       update: {
         label: def.label, spreadsheetId, sheetName: def.sheetName, kind: def.kind,
-        title, rowCount: rows, meta, lastSyncedAt: syncedAt, lastStatus: 'SUCCESS', lastError: null,
+        title, rowCount: rows, hidden, meta, lastSyncedAt: syncedAt, lastStatus: 'SUCCESS', lastError: null,
       },
     });
-    return { key: def.key, label: def.label, status: 'SUCCESS', rows, warnings };
+    return { key: def.key, label: def.label, status: 'SUCCESS', rows, warnings, ...(hidden ? { hidden } : {}) };
   }
 }
 

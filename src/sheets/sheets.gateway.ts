@@ -11,4 +11,9 @@ export interface SheetsGateway {
   readonly name: string;
   /** Membaca beberapa tab sekaligus dari 1 spreadsheet. Key hasil = nama tab; tab yang tidak ada tidak dikembalikan. */
   readSheets(spreadsheetId: string, sheetNames: string[]): Promise<Record<string, Grid>>;
+  /**
+   * Tab yang disembunyikan (hidden) di spreadsheet, menurut pembacaan readSheets terakhir.
+   * Dipakai untuk ikut menyembunyikan menu dashboard. Tidak diimplementasikan → dianggap tidak ada yang disembunyikan.
+   */
+  hiddenSheets?(spreadsheetId: string): string[];
 }

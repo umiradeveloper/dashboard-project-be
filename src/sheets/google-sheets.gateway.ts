@@ -27,6 +27,7 @@ export class GoogleSheetsGateway implements SheetsGateway {
   readonly name = 'google';
   private readonly logger = new Logger(GoogleSheetsGateway.name);
   private client: sheets_v4.Sheets | null = null;
+  private readonly hidden = new Map<string, string[]>();
 
   constructor(
     private readonly creds: GoogleCredentialsConfig,
@@ -60,8 +61,10 @@ export class GoogleSheetsGateway implements SheetsGateway {
     const api = this.getClient();
     // Nama tab yang tidak ada membuat batchGet gagal seluruhnya ("Unable to parse range"),
     // jadi daftar tab diambil dulu dan hanya tab yang ada yang dibaca.
-    const meta = await api.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties.title' });
-    const existing = new Set((meta.data.sheets || []).map((s) => s.properties?.title).filter(Boolean) as string[]);
+    const meta = await api.spreadsheets.get({ spreadsheetId, fields: 'sheets.properties(title,hidden)' });
+    const props = (meta.data.sheets || []).map((s) => s.properties).filter((p) => p?.title) as sheets_v4.Schema$SheetProperties[];
+    const existing = new Set(props.map((p) => p.title as string));
+    this.hidden.set(spreadsheetId, props.filter((p) => p.hidden).map((p) => p.title as string));
     const wanted = sheetNames.filter((n) => existing.has(n));
     if (!wanted.length) return {};
     const ranges = wanted.map((n) => `${a1Sheet(n)}!A1:Z1000`);
@@ -79,5 +82,9 @@ export class GoogleSheetsGateway implements SheetsGateway {
       out[n] = ((valueRanges[i]?.values as Grid) || []).map((row) => row.map((v) => (v === '' ? null : v)));
     });
     return out;
+  }
+
+  hiddenSheets(spreadsheetId: string): string[] {
+    return this.hidden.get(spreadsheetId) ?? [];
   }
 }

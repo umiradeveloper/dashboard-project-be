@@ -13,12 +13,20 @@ import { SheetsGateway } from './sheets.gateway';
 export class XlsxSheetsGateway implements SheetsGateway {
   readonly name = 'xlsx';
 
+  private readonly hidden = new Map<string, string[]>();
+
   constructor(private readonly baseDir = process.cwd()) {}
+
+  hiddenSheets(spreadsheetId: string): string[] {
+    return this.hidden.get(spreadsheetId) ?? [];
+  }
 
   async readSheets(spreadsheetId: string, sheetNames: string[]): Promise<Record<string, Grid>> {
     const file = path.isAbsolute(spreadsheetId) ? spreadsheetId : path.join(this.baseDir, spreadsheetId);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.readFile(file);
+    // state 'hidden' / 'veryHidden' = tab disembunyikan di Excel
+    this.hidden.set(spreadsheetId, wb.worksheets.filter((w) => w.state && w.state !== 'visible').map((w) => w.name));
     const out: Record<string, Grid> = {};
     for (const name of sheetNames) {
       const ws = wb.getWorksheet(name);

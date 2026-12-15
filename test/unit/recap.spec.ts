@@ -145,4 +145,12 @@ describe('UT-17 Status WIP & LOST di kolom tahapan (file 11 Des)', () => {
     const res = await new XlsxSheetsGateway(path.join(__dirname, '..', 'fixtures')).readSheets('Monitoring_Busdev.xlsx', ['BD1', 'REKAPITULASI PROYEK']);
     expect(Object.keys(res)).toEqual(['BD1']);
   });
+
+  it('tab tersembunyi di Excel (hidden) terdeteksi; file lama semua tab terlihat', async () => {
+    const gw = new XlsxSheetsGateway(path.join(__dirname, '..', 'fixtures'));
+    await gw.readSheets(FILE, ['BD1']);
+    expect(gw.hiddenSheets(FILE)).toEqual(['BD1', 'BD2', 'Rekap Busdev 1', 'Rekap Busdev 2']);
+    await gw.readSheets('Monitoring_Busdev.xlsx', ['BD1']);
+    expect(gw.hiddenSheets('Monitoring_Busdev.xlsx')).toEqual([]);
+  });
 });

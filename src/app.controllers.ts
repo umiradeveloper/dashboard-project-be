@@ -115,6 +115,7 @@ export class SyncController {
           kind: d.kind,
           spreadsheetId: r?.spreadsheetId ?? null,
           rowCount: r?.rowCount ?? 0,
+          hidden: r?.hidden ?? false,
           lastSyncedAt: r?.lastSyncedAt ?? null,
           lastStatus: r?.lastStatus ?? null,
           lastError: r?.lastError ?? null,

@@ -28,8 +28,14 @@ class FakeGoogle implements SheetsGateway {
   readonly name = 'google';
   busdevFile = 'Monitoring_Busdev_20261211.xlsx';
   private xlsx = new XlsxSheetsGateway(path.join(__dirname, '..', 'fixtures'));
+  private file(id: string) {
+    return id === 'busdev-sheet-id' ? this.busdevFile : 'Monitoring_Investor.xlsx';
+  }
   readSheets(id: string, sheets: string[]): Promise<Record<string, Grid>> {
-    return this.xlsx.readSheets(id === 'busdev-sheet-id' ? this.busdevFile : 'Monitoring_Investor.xlsx', sheets);
+    return this.xlsx.readSheets(this.file(id), sheets);
+  }
+  hiddenSheets(id: string): string[] {
+    return this.xlsx.hiddenSheets(this.file(id));
   }
 }
 
@@ -126,5 +132,21 @@ describe('E2E Rekapitulasi Proyek', () => {
     gw.busdevFile = 'Monitoring_Busdev_20261211.xlsx';
     await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
     expect((await agent.get('/api/rekapitulasi').expect(200)).body.available).toBe(true);
+  });
+
+  it('RK-08 tab yang disembunyikan di sheet ditandai hidden (data tetap tersinkron); dimunculkan lagi → tidak hidden', async () => {
+    const hiddenOf = async () =>
+      Object.fromEntries(((await agent.get('/api/sync/status').expect(200)).body.sheets as Array<{ key: string; hidden: boolean }>).map((s) => [s.key, s.hidden]));
+    const res = await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    expect(res.body.sources.filter((s: { hidden?: boolean }) => s.hidden).map((s: { key: string }) => s.key)).toEqual(['BD1', 'BD2', 'REKAP1', 'REKAP2']);
+    expect(await hiddenOf()).toEqual({ BD1: true, BD2: true, REKAP1: true, REKAP2: true, REKAPITULASI: false, INV: false, JO: false });
+    expect((await agent.get('/api/busdev').expect(200)).body.length).toBe(44); // datanya tetap ada
+
+    gw.busdevFile = 'Monitoring_Busdev.xlsx'; // file lama: semua tab terlihat
+    await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
+    const after = await hiddenOf();
+    expect([after.BD1, after.BD2, after.REKAP1, after.REKAP2]).toEqual([false, false, false, false]);
+    gw.busdevFile = 'Monitoring_Busdev_20261211.xlsx';
+    await request(app.getHttpServer()).post('/api/sync').set(TOKEN).expect(200);
   });
 });
